@@ -1,0 +1,132 @@
+---
+###########################################################################
+# Instalação do Jenkins (LTS / stable)
+# Repositórios oficiais: pkg.jenkins.io/rpm-stable e pkg.jenkins.io/debian-stable,
+# assinados com a chave jenkins.io-2026.key. O Jenkins atual exige Java 21.
+###########################################################################
+- name: Jenkins Installation
+  vars:
+    jenkins_key_name: jenkins.io-2026.key
+  block:
+    - name: System preparation - RedHat family
+      when: ansible_os_family == 'RedHat'
+      block:
+        - name: Upgrade system packages
+          ansible.builtin.dnf:
+            name: "*"
+            state: latest  # noqa package-latest
+          when: jenkins_upgrade_system | default(true) | bool
+
+        - name: Install EPEL repository
+          ansible.builtin.dnf:
+            name: oracle-epel-release-el9
+            state: present
+            disable_gpg_check: true
+          when: ansible_distribution == 'OracleLinux'
+
+        - name: Install Jenkins prerequisites
+          ansible.builtin.dnf:
+            name:
+              - fontconfig
+              - java-21-openjdk
+              - nmap-ncat
+              - tree
+              - wget
+              - curl
+            state: present
+
+    - name: System preparation - Debian family
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Upgrade system packages
+          ansible.builtin.apt:
+            upgrade: dist
+            update_cache: true
+            cache_valid_time: 3600
+          when: jenkins_upgrade_system | default(true) | bool
+
+        - name: Install Jenkins prerequisites
+          ansible.builtin.apt:
+            name:
+              - fontconfig
+              - openjdk-21-jre
+              - netcat-openbsd
+              - python3-debian   # exigido pelo módulo deb822_repository
+              - tree
+              - wget
+              - curl
+            state: present
+            update_cache: true
+
+    - name: Jenkins repository setup - RedHat family
+      when: ansible_os_family == 'RedHat'
+      block:
+        - name: Import Jenkins GPG key
+          ansible.builtin.rpm_key:
+            state: present
+            key: "https://pkg.jenkins.io/rpm-stable/{{ jenkins_key_name }}"
+
+        - name: Add Jenkins repository
+          ansible.builtin.yum_repository:
+            name: jenkins
+            description: Jenkins-stable
+            baseurl: https://pkg.jenkins.io/rpm-stable
+            gpgcheck: true
+            gpgkey: "https://pkg.jenkins.io/rpm-stable/{{ jenkins_key_name }}"
+            enabled: true
+
+    - name: Jenkins repository setup - Debian family
+      when: ansible_os_family == 'Debian'
+      block:
+        - name: Create keyrings directory
+          ansible.builtin.file:
+            path: /etc/apt/keyrings
+            state: directory
+            mode: '0755'
+
+        - name: Download Jenkins GPG key
+          ansible.builtin.get_url:
+            url: "https://pkg.jenkins.io/debian-stable/{{ jenkins_key_name }}"
+            dest: /etc/apt/keyrings/jenkins-keyring.asc
+            mode: '0644'
+
+        - name: Add Jenkins repository
+          ansible.builtin.deb822_repository:
+            name: jenkins
+            types: [deb]
+            uris: https://pkg.jenkins.io/debian-stable
+            suites: ["binary/"]
+            signed_by: /etc/apt/keyrings/jenkins-keyring.asc
+            state: present
+
+    - name: Install Jenkins - RedHat family
+      ansible.builtin.dnf:
+        name: jenkins
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install Jenkins - Debian family
+      ansible.builtin.apt:
+        name: jenkins
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'Debian'
+
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Enable and start Jenkins service
+      ansible.builtin.service:
+        name: jenkins
+        enabled: true
+        state: started
+
+    - name: Wait for Jenkins to start
+      ansible.builtin.wait_for:
+        port: 8080
+        host: localhost
+        delay: 30
+        timeout: 300
+  tags: [jenkins]
